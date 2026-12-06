@@ -155,7 +155,7 @@ async fn copy(
     Ok(())
 }
 
-#[tokio::main(flavor = "current_thread")]
+#[tokio::main]
 async fn main() -> ExitCode {
     let Command::Copy {
         source,
