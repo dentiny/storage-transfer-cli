@@ -33,12 +33,7 @@ fn copies_nested_files_and_writes_a_report() {
     let result = copy(
         &source,
         &destination,
-        &[
-            "--report",
-            report.to_str().unwrap(),
-            "--list-concurrency",
-            "2",
-        ],
+        &["--report", report.to_str().unwrap()],
     );
     assert_succeeded(&result);
     assert_eq!(
@@ -120,21 +115,18 @@ fn rejects_overlap_and_missing_sources_before_copying() {
 }
 
 #[test]
-fn validates_s3_locations_without_contacting_a_service() {
-    let invalid = copy(Path::new("s3:///missing"), Path::new("out"), &[]);
-    assert!(!invalid.status.success());
-    assert!(String::from_utf8_lossy(&invalid.stderr).contains("requires a bucket name"));
+fn accepts_file_uris_and_rejects_unknown_schemes() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("with spaces");
+    let destination = directory.path().join("destination");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("file"), "hello").unwrap();
 
-    let overlap = copy(
-        Path::new("s3://bucket/input/"),
-        Path::new("s3://bucket/input/nested"),
-        &[
-            "--source-endpoint",
-            "https://s3.test/",
-            "--destination-endpoint",
-            "https://s3.test",
-        ],
-    );
-    assert!(!overlap.status.success());
-    assert!(String::from_utf8_lossy(&overlap.stderr).contains("S3 prefixes must not overlap"));
+    let source_uri = format!("file://{}", source.to_str().unwrap().replace(' ', "%20"));
+    assert_succeeded(&copy(Path::new(&source_uri), &destination, &[]));
+    assert_eq!(fs::read(destination.join("file")).unwrap(), b"hello");
+
+    let invalid = copy(Path::new("unknown://bucket/root"), &destination, &[]);
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("unknown"));
 }
