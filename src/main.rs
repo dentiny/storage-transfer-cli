@@ -1,3 +1,5 @@
+mod transfer_args;
+
 use std::error::Error;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -5,7 +7,9 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use opendal::{Operator, OperatorUri};
-use storage_transfer_lib::{TransferConfig, TransferEngine};
+use storage_transfer_lib::TransferEngine;
+
+use transfer_args::TransferArgs;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -33,6 +37,8 @@ enum Command {
         /// destination file without comparing metadata.
         #[arg(long)]
         skip_existing: bool,
+        #[command(flatten, next_help_heading = "Transfer settings")]
+        transfer: TransferArgs,
     },
 }
 
@@ -86,7 +92,9 @@ async fn copy(
     destination: &str,
     report: Option<&Path>,
     skip_existing: bool,
+    transfer: TransferArgs,
 ) -> Result<()> {
+    let config = transfer.config()?;
     let source = location(source)?;
     let destination = location(destination)?;
     let source_root = filesystem_root(&source)?
@@ -135,7 +143,6 @@ async fn copy(
     let source = Operator::from_uri(source).map_err(|error| format!("source: {error}"))?;
     let destination =
         Operator::from_uri(destination).map_err(|error| format!("destination: {error}"))?;
-    let config = TransferConfig::default();
     let mut engine = if source_root.is_some() {
         TransferEngine::new_local(source, destination, config)?
     } else {
@@ -162,8 +169,17 @@ async fn main() -> ExitCode {
         destination,
         report,
         skip_existing,
+        transfer,
     } = Cli::parse().command;
-    match copy(&source, &destination, report.as_deref(), skip_existing).await {
+    match copy(
+        &source,
+        &destination,
+        report.as_deref(),
+        skip_existing,
+        transfer,
+    )
+    .await
+    {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("error: {error}");

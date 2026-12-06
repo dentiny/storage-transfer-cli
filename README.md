@@ -31,3 +31,14 @@ existing destination file and fails on a mismatch. If either side has no ETag,
 it skips the existing file without comparing metadata. `--report` creates a
 JSONL audit file at a new path outside both trees. Failed runs exit nonzero
 and leave completed copies in place.
+
+## Transfer settings
+
+Run `storage-transfer-cli copy --help` for the full list of transfer settings
+and their library defaults. Chunk sizes are in bytes. Timeouts and retry delays
+are in milliseconds.
+
+```sh
+storage-transfer-cli copy ./input ./backup \
+  --max-ongoing-http-requests 32 --read-concurrency 4 --io-timeout-ms 60000
+```
