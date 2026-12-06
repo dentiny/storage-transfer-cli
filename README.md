@@ -23,7 +23,8 @@ characters in paths or option values. Credentials can come from the backend's
 standard environment variables or profiles.
 
 Use existing sources and buckets. A missing destination directory is created
-automatically. Keep the source unchanged and choose non-overlapping roots.
+automatically. Keep the source unchanged and choose non-overlapping roots,
+including when different URI options or endpoint aliases address the same storage.
 Local source links can point within the source root and must be acyclic.
 
 Writes are create-only. `--skip-existing` checks metadata before skipping an

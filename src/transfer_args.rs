@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use clap::Args;
+use clap::{Args, builder::RangedU64ValueParser};
 use storage_transfer_lib::{
     ReadConfig, RetryConfig, TimeoutConfig, TransferConfig, TransferLimits,
 };
@@ -26,25 +26,54 @@ pub(crate) struct TransferArgs {
     #[arg(long)]
     flat_s3_listing: bool,
     /// Read chunk size and minimum write part size in bytes.
-    #[arg(long, value_name = "BYTES", default_value_t = TransferConfig::default().chunk_size)]
+    #[arg(
+        long,
+        value_name = "BYTES",
+        value_parser = RangedU64ValueParser::<usize>::new().range(1..),
+        default_value_t = TransferConfig::default().chunk_size,
+    )]
     chunk_size: usize,
     /// Timeout per operation attempt, in milliseconds.
-    #[arg(long, value_name = "MS", default_value_t = TimeoutConfig::default().operation.as_millis() as u64)]
+    #[arg(
+        long,
+        value_name = "MS",
+        value_parser = clap::value_parser!(u64).range(1..),
+        default_value_t = TimeoutConfig::default().operation.as_millis() as u64,
+    )]
     operation_timeout_ms: u64,
     /// Timeout per I/O attempt, in milliseconds.
-    #[arg(long, value_name = "MS", default_value_t = TimeoutConfig::default().io.as_millis() as u64)]
+    #[arg(
+        long,
+        value_name = "MS",
+        value_parser = clap::value_parser!(u64).range(1..),
+        default_value_t = TimeoutConfig::default().io.as_millis() as u64,
+    )]
     io_timeout_ms: u64,
     /// Additional attempts after the first failure. Zero disables retries.
     #[arg(long, default_value_t = RetryConfig::default().max_retries)]
     max_retries: usize,
     /// Initial retry backoff, in milliseconds.
-    #[arg(long, value_name = "MS", default_value_t = RetryConfig::default().delay.as_millis() as u64)]
+    #[arg(
+        long,
+        value_name = "MS",
+        value_parser = clap::value_parser!(u64).range(1..),
+        default_value_t = RetryConfig::default().delay.as_millis() as u64,
+    )]
     retry_delay_ms: u64,
     /// Maximum retry backoff before jitter, in milliseconds.
-    #[arg(long, value_name = "MS", default_value_t = RetryConfig::default().max_delay.as_millis() as u64)]
+    #[arg(
+        long,
+        value_name = "MS",
+        value_parser = clap::value_parser!(u64).range(1..),
+        default_value_t = RetryConfig::default().max_delay.as_millis() as u64,
+    )]
     retry_max_delay_ms: u64,
     /// Maximum concurrent chunk reads per object.
-    #[arg(long, default_value_t = ReadConfig::default().concurrency)]
+    #[arg(
+        long,
+        value_parser = RangedU64ValueParser::<usize>::new().range(1..),
+        default_value_t = ReadConfig::default().concurrency,
+    )]
     read_concurrency: usize,
     /// Extra completed read chunks buffered ahead per object.
     #[arg(long, default_value_t = ReadConfig::default().prefetch)]
@@ -92,8 +121,8 @@ mod tests {
         let args = ["storage-transfer-cli", "copy", "in", "out"]
             .into_iter()
             .chain(options.iter().copied());
-        let Command::Copy { transfer, .. } = Cli::try_parse_from(args).unwrap().command;
-        transfer.config().unwrap()
+        let Command::Copy(args) = Cli::try_parse_from(args).unwrap().command;
+        args.transfer.config().unwrap()
     }
 
     #[test]

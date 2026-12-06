@@ -130,3 +130,26 @@ fn accepts_file_uris_and_rejects_unknown_schemes() {
     assert!(!invalid.status.success());
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("unknown"));
 }
+
+#[test]
+fn rejects_zero_chunk_size_before_creating_the_destination() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("source");
+    let destination = directory.path().join("destination");
+    fs::create_dir(&source).unwrap();
+
+    let result = copy(&source, &destination, &["--chunk-size", "0"]);
+    assert_eq!(result.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("--chunk-size"));
+    assert!(!destination.exists());
+}
+
+#[test]
+fn rejects_overlapping_remote_prefixes_before_listing() {
+    let source = Path::new("s3://bucket/data?region=us-east-1&endpoint=http://127.0.0.1:1");
+    let destination =
+        Path::new("s3://bucket/data/archive?endpoint=http://127.0.0.1:1&region=us-east-1");
+    let result = copy(source, destination, &["--max-retries", "0"]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("prefixes must not overlap"));
+}

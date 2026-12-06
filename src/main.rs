@@ -1,11 +1,11 @@
 mod transfer_args;
 
 use std::error::Error;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use opendal::{Operator, OperatorUri};
 use storage_transfer_lib::TransferEngine;
 
@@ -23,23 +23,26 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Recursively copy files while preserving their relative paths.
-    Copy {
-        /// Source path or OpenDAL URI.
-        source: String,
-        /// Destination path or OpenDAL URI.
-        destination: String,
-        /// Write a JSONL report to a new file.
-        #[arg(long)]
-        report: Option<PathBuf>,
-        /// Skip existing destination files after checking metadata.
-        ///
-        /// Fail on a metadata mismatch. If either file has no ETag, skip the
-        /// destination file without comparing metadata.
-        #[arg(long)]
-        skip_existing: bool,
-        #[command(flatten, next_help_heading = "Transfer settings")]
-        transfer: TransferArgs,
-    },
+    Copy(CopyArgs),
+}
+
+#[derive(Args)]
+struct CopyArgs {
+    /// Source path or OpenDAL URI.
+    source: String,
+    /// Destination path or OpenDAL URI.
+    destination: String,
+    /// Write a JSONL report to a new file.
+    #[arg(long)]
+    report: Option<PathBuf>,
+    /// Skip existing destination files after checking metadata.
+    ///
+    /// Fail on a metadata mismatch. If either file has no ETag, skip the
+    /// destination file without comparing metadata.
+    #[arg(long)]
+    skip_existing: bool,
+    #[command(flatten, next_help_heading = "Transfer settings")]
+    transfer: TransferArgs,
 }
 
 fn location(value: &str) -> Result<OperatorUri> {
@@ -87,99 +90,106 @@ fn resolve_path(path: &Path) -> std::io::Result<PathBuf> {
     }
 }
 
-async fn copy(
-    source: &str,
-    destination: &str,
-    report: Option<&Path>,
-    skip_existing: bool,
-    transfer: TransferArgs,
-) -> Result<()> {
-    let config = transfer.config()?;
-    let source = location(source)?;
-    let destination = location(destination)?;
-    let source_root = filesystem_root(&source)?
-        .map(|root| {
-            let resolved = root
-                .canonicalize()
-                .map_err(|error| format!("source directory '{}': {error}", root.display()))?;
-            if !resolved.is_dir() {
-                return Err(format!(
-                    "source '{}' is not a directory",
-                    resolved.display()
-                ));
-            }
-            Ok(resolved)
-        })
-        .transpose()?;
-    let destination_root = filesystem_root(&destination)?
-        .as_deref()
-        .map(resolve_path)
-        .transpose()?;
-    if let Some(root) = &destination_root
-        && root.metadata().is_ok_and(|metadata| !metadata.is_dir())
-    {
-        return Err(format!("destination '{}' is not a directory", root.display()).into());
-    }
-    if let (Some(source), Some(destination)) = (&source_root, &destination_root)
-        && (source.starts_with(destination) || destination.starts_with(source))
-    {
-        return Err("source and destination directories must not overlap".into());
-    }
-    if source == destination {
-        return Err("source and destination must be different locations".into());
-    }
-    if let Some(report) = report {
-        let report = resolve_path(&std::path::absolute(report)?)?;
-        if source_root
-            .iter()
-            .chain(&destination_root)
-            .any(|root| report.starts_with(root))
-        {
-            return Err("the report must be outside the source and destination directories".into());
-        }
-    }
+// With identical connection settings and authority, OpenDAL's normalized roots
+// can be compared without guessing whether two connection aliases are equivalent.
+fn same_remote_namespace(source: &OperatorUri, destination: &OperatorUri) -> bool {
+    source.authority().is_some()
+        && source.authority() == destination.authority()
+        && source.scheme() == destination.scheme()
+        && source.username() == destination.username()
+        && source.password() == destination.password()
+        && source.options() == destination.options()
+}
 
-    opendal::install_default();
-    let source = Operator::from_uri(source).map_err(|error| format!("source: {error}"))?;
-    let destination =
-        Operator::from_uri(destination).map_err(|error| format!("destination: {error}"))?;
-    let mut engine = if source_root.is_some() {
-        TransferEngine::new_local(source, destination, config)?
-    } else {
-        TransferEngine::new(source, destination, config)?
-    };
-    if skip_existing {
-        engine = engine.with_verify_existing()?;
+impl CopyArgs {
+    async fn run(self) -> Result<()> {
+        let config = self.transfer.config()?;
+        let source_uri = location(&self.source)?;
+        let destination_uri = location(&self.destination)?;
+        let source_root = filesystem_root(&source_uri)?
+            .map(|root| {
+                let resolved = root
+                    .canonicalize()
+                    .map_err(|error| format!("source directory '{}': {error}", root.display()))?;
+                if !resolved.is_dir() {
+                    return Err(format!(
+                        "source '{}' is not a directory",
+                        resolved.display()
+                    ));
+                }
+                Ok(resolved)
+            })
+            .transpose()?;
+        let destination_root = filesystem_root(&destination_uri)?
+            .as_deref()
+            .map(resolve_path)
+            .transpose()?;
+        if let Some(root) = &destination_root
+            && root.metadata().is_ok_and(|metadata| !metadata.is_dir())
+        {
+            return Err(format!("destination '{}' is not a directory", root.display()).into());
+        }
+        if let (Some(source), Some(destination)) = (&source_root, &destination_root)
+            && (source.starts_with(destination) || destination.starts_with(source))
+        {
+            return Err("source and destination directories must not overlap".into());
+        }
+        if source_uri == destination_uri {
+            return Err("source and destination must be different locations".into());
+        }
+        let report = self.report.as_deref();
+        if let Some(report) = report {
+            let report = resolve_path(&std::path::absolute(report)?)?;
+            if source_root
+                .iter()
+                .chain(&destination_root)
+                .any(|root| report.starts_with(root))
+            {
+                return Err(
+                    "the report must be outside the source and destination directories".into(),
+                );
+            }
+        }
+
+        opendal::install_default();
+        let source = Operator::from_uri(&source_uri).map_err(|error| format!("source: {error}"))?;
+        let destination = Operator::from_uri(&destination_uri)
+            .map_err(|error| format!("destination: {error}"))?;
+        if source_root.is_none() && same_remote_namespace(&source_uri, &destination_uri) {
+            let source_root = source.info().root();
+            let destination_root = destination.info().root();
+            if source_root.starts_with(&destination_root)
+                || destination_root.starts_with(&source_root)
+            {
+                return Err("source and destination prefixes must not overlap".into());
+            }
+        }
+        let mut engine = if source_root.is_some() {
+            TransferEngine::new_local(source, destination, config)?
+        } else {
+            TransferEngine::new(source, destination, config)?
+        };
+        if self.skip_existing {
+            engine = engine.with_verify_existing()?;
+        }
+        let summary = match report {
+            Some(path) => engine.run_with_report(path).await?,
+            None => engine.run().await?,
+        };
+        writeln!(
+            io::stdout().lock(),
+            "Copied {} objects ({} bytes)",
+            summary.copied_objects,
+            summary.copied_bytes
+        )?;
+        Ok(())
     }
-    let summary = match report {
-        Some(path) => engine.run_with_report(path).await?,
-        None => engine.run().await?,
-    };
-    println!(
-        "Copied {} objects ({} bytes)",
-        summary.copied_objects, summary.copied_bytes
-    );
-    Ok(())
 }
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let Command::Copy {
-        source,
-        destination,
-        report,
-        skip_existing,
-        transfer,
-    } = Cli::parse().command;
-    match copy(
-        &source,
-        &destination,
-        report.as_deref(),
-        skip_existing,
-        transfer,
-    )
-    .await
-    {
+    let Command::Copy(args) = Cli::parse().command;
+    match args.run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("error: {error}");
