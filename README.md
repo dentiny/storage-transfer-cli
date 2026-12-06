@@ -26,8 +26,8 @@ Use existing sources and buckets. A missing destination directory is created
 automatically. Keep the source unchanged and choose non-overlapping roots.
 Local source links can point within the source root and must be acyclic.
 
-Writes are create-only. `--resume` checks existing destination metadata and
-skips eligible files. If either side has no ETag, existing files are skipped
-without comparing their contents. `--report` creates a JSONL audit file at a new
-path outside both trees. Failed runs exit nonzero and leave completed copies
-in place.
+Writes are create-only. `--skip-existing` checks metadata before skipping an
+existing destination file and fails on a mismatch. If either side has no ETag,
+it skips the existing file without comparing metadata. `--report` creates a
+JSONL audit file at a new path outside both trees. Failed runs exit nonzero
+and leave completed copies in place.

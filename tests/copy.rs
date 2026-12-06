@@ -66,7 +66,7 @@ fn copies_nested_files_and_writes_a_report() {
 }
 
 #[test]
-fn preserves_existing_files_and_supports_resume() {
+fn skips_existing_files_without_overwriting() {
     let directory = tempfile::tempdir().unwrap();
     let source = directory.path().join("source");
     let destination = directory.path().join("destination");
@@ -77,7 +77,7 @@ fn preserves_existing_files_and_supports_resume() {
 
     assert!(!copy(&source, &destination, &[]).status.success());
     assert_eq!(fs::read(destination.join("object")).unwrap(), b"original");
-    let result = copy(&source, &destination, &["--resume"]);
+    let result = copy(&source, &destination, &["--skip-existing"]);
     assert_succeeded(&result);
     assert_eq!(
         String::from_utf8_lossy(&result.stdout),

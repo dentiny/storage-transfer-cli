@@ -27,9 +27,12 @@ enum Command {
         /// Write a JSONL report to a new file.
         #[arg(long)]
         report: Option<PathBuf>,
-        /// Verify existing destination metadata and skip eligible objects.
+        /// Skip existing destination files after checking metadata.
+        ///
+        /// Fail on a metadata mismatch. If either file has no ETag, skip the
+        /// destination file without comparing metadata.
         #[arg(long)]
-        resume: bool,
+        skip_existing: bool,
     },
 }
 
@@ -78,7 +81,12 @@ fn resolve_path(path: &Path) -> std::io::Result<PathBuf> {
     }
 }
 
-async fn copy(source: &str, destination: &str, report: Option<&Path>, resume: bool) -> Result<()> {
+async fn copy(
+    source: &str,
+    destination: &str,
+    report: Option<&Path>,
+    skip_existing: bool,
+) -> Result<()> {
     let source = location(source)?;
     let destination = location(destination)?;
     let source_root = filesystem_root(&source)?
@@ -133,7 +141,7 @@ async fn copy(source: &str, destination: &str, report: Option<&Path>, resume: bo
     } else {
         TransferEngine::new(source, destination, config)?
     };
-    if resume {
+    if skip_existing {
         engine = engine.with_verify_existing()?;
     }
     let summary = match report {
@@ -153,9 +161,9 @@ async fn main() -> ExitCode {
         source,
         destination,
         report,
-        resume,
+        skip_existing,
     } = Cli::parse().command;
-    match copy(&source, &destination, report.as_deref(), resume).await {
+    match copy(&source, &destination, report.as_deref(), skip_existing).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("error: {error}");
